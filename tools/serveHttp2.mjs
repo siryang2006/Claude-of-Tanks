@@ -4,7 +4,7 @@
 // On first run it generates a localhost TLS cert (requires openssl).
 // Falls back to HTTP/1.1 if TLS cert cannot be created.
 import { execSync } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createSecureServer } from 'node:http2';
 import { join, extname, resolve } from 'node:path';
@@ -42,44 +42,50 @@ function lookupMime(p) {
 
 // SPA-like routes: serve index.html for these game entry points
 const GAME_ROUTES = new Set(['/studio']);
-const LOCALE_PREFIXES = ['/cn'];
+// Built locale pages live at dist/<locale>/… (one per locale in LOCALE_RECORDS, src/ui/localePrefix.ts).
+const LOCALE_PREFIXES = ['/cn', '/de', '/es', '/ja', '/pt', '/ru'];
 
 function resolveRoute(pathname) {
   // Strip query string
   const q = pathname.indexOf('?');
   const clean = q === -1 ? pathname : pathname.slice(0, q);
 
-  // Locale-prefixed game routes
+  // Locale-prefixed routes: /cn, /cn/studio, /cn/gallery, /cn/docs, /cn/docs-tanks.html, …
   for (const prefix of LOCALE_PREFIXES) {
-    if (clean.startsWith(prefix)) {
+    if (clean === prefix || clean.startsWith(`${prefix}/`)) {
       const sub = clean.slice(prefix.length) || '/';
-      // /cn/studio → index.html
+      // /cn/studio is the playable SPA entry; every locale shares the game's index.html.
       if (GAME_ROUTES.has(sub)) return 'index.html';
-      // /cn/ or /cn → cn/index.html
+      // /cn or /cn/ → cn/index.html
       if (sub === '/' || sub === '') {
         const localeIndex = `${prefix}/index.html`;
         if (existsSync(join(DIST, localeIndex))) return localeIndex;
+        continue;
       }
-      // /cn/gallery → site/cn/gallery.html
-      const file = `site${prefix}${sub}`;
-      if (sub.endsWith('.html')) {
-        if (existsSync(join(DIST, file))) return file;
-      } else {
-        const htmlFile = `${file}.html`;
-        if (existsSync(join(DIST, htmlFile))) return htmlFile;
-      }
+      // /cn/gallery → cn/gallery.html
+      const file = `${prefix}${sub}`;
+      const candidate = sub.endsWith('.html') ? file : `${file}.html`;
+      if (existsSync(join(DIST, candidate))) return candidate;
     }
   }
 
-  // Root game routes
-  if (clean === '/') return 'index.html';
-  if (clean === '/studio') return 'index.html';
-  if (clean.startsWith('/gallery')) return 'site/gallery.html';
-  if (clean.startsWith('/home')) return 'site/home.html';
+  // Root playable entries (SPA): the game and the studio both boot index.html.
+  if (clean === '/' || GAME_ROUTES.has(clean)) return 'index.html';
 
-  // Exact file
+  // A page name (no extension) resolves to its built HTML next to index.html
+  // (/gallery → gallery.html, /docs → docs.html); an asset path resolves only to a
+  // real file — never a directory such as dist/docs or dist/cn.
   const stripped = clean.startsWith('/') ? clean.slice(1) : clean;
-  if (stripped && existsSync(join(DIST, stripped))) return stripped;
+  if (stripped) {
+    const direct = join(DIST, stripped);
+    try {
+      if (existsSync(direct) && statSync(direct).isFile()) return stripped;
+    } catch { /* a broken path falls through to the .html lookup or 404 */ }
+    if (!extname(stripped)) {
+      const htmlFile = `${stripped}.html`;
+      if (existsSync(join(DIST, htmlFile))) return htmlFile;
+    }
+  }
 
   // 404
   return '404.html';
@@ -201,6 +207,12 @@ function createRequestHandler() {
 
       const file = resolveRoute(url.pathname);
       const filePath = join(DIST, file);
+
+      // A resolved 404 page is a genuine not-found: the status must be 404, not
+      // 200, or clients would cache the fallback as a real page.
+      if (file === '404.html') {
+        res.statusCode = 404;
+      }
 
       const ok = await serveFile(filePath, req, res);
       if (!ok) {
