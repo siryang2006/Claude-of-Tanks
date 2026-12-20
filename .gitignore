@@ -30,6 +30,7 @@ __pycache__/
 *.key
 .npmrc
 public/models/tanks/**/*.glb
+tools/exported-trees/
 
 # Local agent/task state and generated performance evidence
 .claude/
