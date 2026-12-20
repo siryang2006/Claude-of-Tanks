@@ -21,7 +21,7 @@
 // that literal pattern, when a private copy is never imported by it, or when Vite's preload helper changes shape.
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, posix, relative, resolve } from 'node:path';
-import type { Plugin } from 'vite';
+import { normalizePath, type Plugin } from 'vite';
 
 interface SharedWorkerOptions {
   /** Project-relative worker module → options. */
@@ -51,7 +51,7 @@ export function rewriteWorkerSites(code: string, importer: string, isListed: (fi
   emit: (file: string) => number): string | null {
   let changed = false;
   const out = code.replace(WORKER_URL_RE, (full: string, urlExpr: string, _quote: string, spec: string) => {
-    const file = resolve(dirname(importer), spec);
+    const file = normalizePath(resolve(dirname(importer), spec));
     if (!isListed(file)) return full;
     changed = true;
     return full.replace(urlExpr, `new URL(/* @vite-ignore */ "${PLACEHOLDER}${emit(file)}__", import.meta.url)`);
@@ -78,11 +78,11 @@ export function sharedWorkerChunks({ workers }: SharedWorkerOptions): Plugin[] {
       const real = (file: string): string => {
         const path = resolve(root, file);
         if (!existsSync(path)) throw new Error(`cot-shared-worker-chunks: ${file} does not exist`);
-        return realpathSync(path);
+        return normalizePath(realpathSync(path));
       };
       workerFiles = new Map(Object.entries(workers).map(([file, options]) => [real(file),
         new Set((options.privateCopies ?? []).map(real))]));
-      root = realpathSync(root);
+      root = normalizePath(realpathSync(root));
     },
     buildStart() {
       refs.length = 0;
